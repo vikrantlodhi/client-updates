@@ -1,31 +1,46 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Project updates</title><link rel="stylesheet" href="/style.css">
-<style>main{max-width:680px;margin:0 auto;padding:2.5rem 1.2rem 4rem}header{margin-bottom:2.2rem}header h1{font-size:2rem}
-.cform{display:grid;gap:.5rem;margin-top:.8rem}.cform textarea{min-height:70px}</style></head><body>
-<main><header><h1 id="name">Loading…</h1><p class="muted" id="sub"></p></header><ul class="timeline" id="list"></ul>
-<p class="muted" style="font-size:.85rem;margin-top:3rem">Updates are shared by your freelancer. Comments go straight to them.</p></main>
+<title>Project updates</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Newsreader:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head><body><div id="app"><div class="client-wrap muted">Loading…</div></div>
 <script>
-const slug=location.pathname.split('/').pop();
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):'';
-const open=new Set();
-async function load(){
-  const r=await fetch('/api/public/'+slug); const d=await r.json();
-  if(!r.ok){name.textContent='Page not found';sub.textContent='Check the link you were sent.';return}
-  document.title=d.name+' – updates';name.textContent=d.name;
-  sub.textContent=d.client_name?'Prepared for '+d.client_name:'';
-  list.innerHTML=d.updates.length?d.updates.map(u=>`<li><div class="card"><div class="date">${fmt(u.published_at||u.created_at)}</div>
-  <h2 style="font-size:1.25rem;margin:.2rem 0 .5rem">${esc(u.title)}</h2><div class="body">${esc(u.body)}</div>
-  <div class="comments">${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="date">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}
-  <div class="cform" data-id="${u.id}"><input placeholder="Your name" maxlength="60" value="${esc(localStorage.getItem('cname')||'')}" aria-label="Your name">
-  <textarea placeholder="Leave a comment or question" maxlength="1000" aria-label="Comment"></textarea>
-  <div class="row"><button class="primary" onclick="send(this)">Send comment</button><span class="err"></span></div></div></div></div></li>`).join(''):'<li><div class="card muted">No updates yet. Check back soon.</div></li>';
+const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}):'';
+const store={get:k=>{try{return localStorage.getItem(k)||''}catch{return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
+function toast(msg,bad){let c=$('#toasts');if(!c){c=document.createElement('div');c.id='toasts';document.body.appendChild(c)}const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.setAttribute('role','status');t.textContent=msg;c.appendChild(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),220)},2600)}
+const slug=location.pathname.split('/').pop();
+let sig='',editing=false,seenIds=null;
+app.addEventListener('input',()=>editing=true);
+
+const card=(u,big)=>`<article class="card upd${big?' big':''}"><time class="muted small">${fmt(u.published_at||u.created_at)}</time><h3>${esc(u.title)}</h3><div class="body">${esc(u.body)}</div>
+<div class="comments">${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="muted small">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}
+<div class="cform" data-id="${u.id}"><input placeholder="Your name" maxlength="60" value="${esc(store.get('cname'))}" aria-label="Your name"><textarea placeholder="Leave a comment or ask a question" maxlength="1000" aria-label="Comment"></textarea>
+<div class="row"><button class="btn btn-primary send">Send comment</button></div></div></div></article>`;
+
+async function load(fromPoll){
+  let r,d;try{r=await fetch('/api/public/'+slug);d=await r.json()}catch{if(!fromPoll)toast('Could not load updates. Check your connection.',true);return}
+  if(!r.ok){app.innerHTML='<div class="client-wrap"><div class="card empty">This page could not be found. Check the link you were sent.</div></div>';return}
+  const s=JSON.stringify(d);if(s===sig)return;sig=s;
+  const ups=d.updates,latest=ups[0],earlier=ups.slice(1),nc=ups.reduce((n,u)=>n+u.comments.length,0),ids=ups.map(u=>u.id);
+  if(fromPoll&&seenIds&&ids.some(i=>!seenIds.includes(i)))toast('Your freelancer posted a new update');
+  seenIds=ids;editing=false;document.title=d.name+' – updates';
+  app.innerHTML=`<div class="client-wrap"><header class="chead"><div><div class="brand">Project updates</div><h1>${esc(d.name)}</h1>${d.client_name?`<p class="lead">Prepared for ${esc(d.client_name)}</p>`:''}</div><span class="live"><i></i>Updates automatically</span></header>
+  <div class="summary"><div><b>${ups.length}</b><span>Updates shared</span></div><div><b>${latest?fmt(latest.published_at||latest.created_at):'Nothing yet'}</b><span>Last update</span></div><div><b>${nc}</b><span>Comments</span></div></div>
+  ${latest?`<h2 class="sec">Latest update</h2>${card(latest,true)}`:'<div class="card empty">No updates yet. Check back soon.</div>'}
+  ${earlier.length?`<h2 class="sec">Earlier updates</h2><ul class="timeline">${earlier.map(u=>`<li>${card(u)}</li>`).join('')}</ul>`:''}
+  <p class="muted small foot">Updates are shared by your freelancer. Your comments go straight to them.</p></div>`;
+  $$('.send').forEach(b=>b.onclick=()=>send(b));
 }
 async function send(btn){
-  const f=btn.closest('.cform'),[n,t]=[f.querySelector('input'),f.querySelector('textarea')],e=f.querySelector('.err');
-  const r=await fetch(`/api/public/${slug}/updates/${f.dataset.id}/comments`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({author:n.value,body:t.value})});
-  const d=await r.json(); if(!r.ok){e.textContent=d.error;return}
-  localStorage.setItem('cname',n.value); load();
+  const f=btn.closest('.cform'),n=f.querySelector('input'),t=f.querySelector('textarea');
+  if(!t.value.trim()){toast('Write a comment first.',true);t.focus();return}
+  btn.disabled=true;btn.classList.add('loading');
+  try{const r=await fetch(`/api/public/${slug}/updates/${f.dataset.id}/comments`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({author:n.value,body:t.value})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error);store.set('cname',n.value);editing=false;await load();toast('Comment sent to your freelancer')}
+  catch(e){toast(e.message||'Could not send the comment.',true);btn.disabled=false;btn.classList.remove('loading')}
 }
 load();
+setInterval(()=>{if(!document.hidden&&!editing)load(true)},6000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!editing)load(true)});
 </script></body></html>

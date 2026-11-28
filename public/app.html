@@ -1,80 +1,123 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Client Updates – Dashboard</title><link rel="stylesheet" href="/style.css">
-<style>
-.wrap{max-width:1000px;margin:0 auto;padding:1.5rem 1.2rem 4rem}
-.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
-.auth{max-width:380px;margin:12vh auto}.auth h1{font-size:2rem;margin-bottom:.4rem}
-.layout{display:grid;grid-template-columns:260px 1fr;gap:1.5rem}
-@media(max-width:760px){.layout{grid-template-columns:1fr}}
-.proj{display:block;width:100%;text-align:left;margin-bottom:.4rem}.proj.sel{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
-.proj small{display:block;color:var(--muted)}
-code{background:var(--bg);border:1px solid var(--line);padding:.15rem .4rem;border-radius:4px;word-break:break-all;font-size:.85rem}
-details{margin-bottom:1.2rem}summary{cursor:pointer;font-weight:600}
-.edit input{font-weight:600;margin-bottom:.5rem}
-.toast{position:fixed;bottom:1.2rem;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--accent-ink);padding:.6rem 1rem;border-radius:6px;z-index:10}.toast.bad{background:var(--danger);color:#fff}
-</style></head><body><div class="wrap" id="root"></div>
+<title>Client Updates</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Newsreader:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css"></head><body><div id="root"></div>
 <script>
-const $=s=>document.querySelector(s),root=$('#root');
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],root=$('#root');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'';
+const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
+const store={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
 const api=async(m,u,b)=>{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Something went wrong.'),{status:r.status});return d};
-function toast(msg,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.setAttribute('role','status');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),2500)}
-let me,projects=[],cur=null,data=null,mode='login';
+function toast(msg,bad){let c=$('#toasts');if(!c){c=document.createElement('div');c.id='toasts';document.body.appendChild(c)}const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.setAttribute('role','status');t.textContent=msg;c.appendChild(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),220)},2600)}
+async function copy(text,msg){try{await navigator.clipboard.writeText(text);toast(msg)}catch{toast('Could not copy. Select the text and copy it by hand.',true)}}
 
-function authView(){
-  root.innerHTML=`<div class="auth"><h1>Client Updates</h1><p class="muted">Tell Claude what you finished. Your client sees it on one page.</p>
-  <label>Email</label><input id="em" type="email" autocomplete="email"><label>Password</label><input id="pw" type="password" autocomplete="${mode==='login'?'current-password':'new-password'}">
-  <p class="err" id="er"></p><div class="row"><button class="primary" id="go">${mode==='login'?'Log in':'Create account'}</button>
-  <button class="link" id="sw">${mode==='login'?'Need an account? Sign up':'Have an account? Log in'}</button></div></div>`;
-  $('#sw').onclick=()=>{mode=mode==='login'?'signup':'login';authView()};
-  const go=async()=>{try{await api('POST','/api/'+mode,{email:$('#em').value,password:$('#pw').value});boot()}catch(e){$('#er').textContent=e.message}};
-  $('#go').onclick=go;$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+let me=null,projects=[],cur=null,data=null,sig='',editing=false,busy=0,guideOpen=null,focusId=null,flashIds=[];
+let mode=store.get('cu_seen')?'login':'signup';
+const seen={},seenC={};
+root.addEventListener('input',()=>editing=true);
+
+// Runs a button action: spinner, message on success or failure
+async function run(btn,fn,ok){
+  if(btn.disabled)return;
+  btn.disabled=true;btn.classList.add('loading');busy++;
+  try{await fn();if(ok)toast(ok)}
+  catch(e){if(e.status===401&&me){toast('Your session expired. Please log in again.',true);authView()}else toast(e.message||'Something went wrong.',true)}
+  finally{busy--;btn.disabled=false;btn.classList.remove('loading')}
 }
-async function boot(){
-  try{me=await api('GET','/api/me')}catch{return authView()}
-  await loadProjects();
-}
-async function loadProjects(keep){
-  projects=await api('GET','/api/projects');
-  if(!keep||!projects.find(p=>p.id===cur))cur=projects[0]?.id||null;
-  data=cur?await api('GET',`/api/projects/${cur}/updates`):null;
+
+// Loads everything and redraws only when something changed (or when forced)
+async function sync(force,fromPoll){
+  const ps=await api('GET','/api/projects');
+  const c=ps.find(x=>x.id===cur)?cur:(ps[0]?.id||null);
+  const d=c?await api('GET',`/api/projects/${c}/updates`):null;
+  const s=JSON.stringify([ps,d]);
+  if(!force&&s===sig)return;
+  sig=s;
+  const ups=d?.updates||[],ids=ups.map(u=>u.id),nc=ups.reduce((n,u)=>n+u.comments.length,0);
+  const prev=seen[c],flash=prev?ids.filter(i=>!prev.includes(i)):[];
+  if(fromPoll&&prev){if(flash.length)toast(flash.length>1?'Claude added new updates':'A new update just arrived');if(nc>seenC[c])toast('Your client left a new comment')}
+  seen[c]=ids;seenC[c]=nc;projects=ps;cur=c;data=d;flashIds=flash;editing=false;
   render();
 }
-function render(){
-  const p=data?.project,link=p?`${location.origin}/p/${p.slug}`:'';
-  root.innerHTML=`<div class="top"><h1 style="font-size:1.6rem">Client Updates</h1><div class="row"><span class="muted">${esc(me.email)}</span><button id="lo">Log out</button></div></div>
-  <details ${projects.length?'':'open'}><summary>Connect Claude</summary><div class="card" style="margin-top:.6rem">
-  <p style="margin-top:0">In Claude, open <b>Settings → Connectors → Add custom connector</b> and paste this private URL:</p>
-  <p><code id="mcp">${esc(me.mcpUrl)}</code> <button id="cp">Copy</button></p>
-  <p class="muted" style="margin-bottom:0">Then ask Claude: “I finished the login page and started payments. Add an update for the Raj website project.”</p></div></details>
-  <div class="layout"><aside><div class="row" style="margin-bottom:.6rem"><h3 style="flex:1">Projects</h3></div>
-  ${projects.map(x=>`<button class="proj ${x.id===cur?'sel':''}" data-id="${x.id}">${esc(x.name)}<small>${x.updates} updates · ${x.comments} comments</small></button>`).join('')||'<p class="muted">No projects yet. Add one here, or ask Claude to add an update.</p>'}
-  <div class="card" style="margin-top:.8rem"><input id="pn" placeholder="Project name" maxlength="120" aria-label="Project name"><input id="cn" placeholder="Client name (optional)" maxlength="120" style="margin-top:.4rem" aria-label="Client name"><button id="ap" style="margin-top:.5rem">Add project</button><p class="err" id="pe"></p></div></aside>
-  <section>${p?`<div class="row" style="justify-content:space-between;margin-bottom:.4rem"><h2>${esc(p.name)}</h2><button class="danger" id="dp">Delete project</button></div>
-  <p>Client link: <code>${esc(link)}</code> <button id="cl">Copy</button> <a href="${esc(link)}" target="_blank" rel="noopener">Open</a></p>
-  <button id="nu" style="margin:.6rem 0 1.4rem">Write an update</button>
-  <ul class="timeline">${data.updates.map(u=>`<li class="${u.status}" data-id="${u.id}"><div class="card edit">
-  <div class="row" style="justify-content:space-between"><span class="date">${fmt(u.published_at||u.created_at)} <span class="badge ${u.status}">${u.status==='draft'?'Draft':'Published'}</span></span></div>
-  <input class="t" value="${esc(u.title)}" aria-label="Title"><textarea class="b" aria-label="Update text">${esc(u.body)}</textarea>
-  <div class="row"><button class="primary pub">${u.status==='draft'?'Publish':'Save changes'}</button>${u.status==='published'?'<button class="unp">Unpublish</button>':'<button class="sv">Save draft</button>'}<button class="danger del">Delete</button></div>
-  ${u.comments.length?`<div class="comments"><b>Client comments</b>${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="date">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}</div>`:''}
-  </div></li>`).join('')||'<li><div class="card muted">No updates yet. Ask Claude to add one, or click “Write an update”.</div></li>'}</ul>`:'<div class="card muted">Create a project, or ask Claude to add an update. It will create the project for you.</div>'}</section></div>`;
-  $('#lo').onclick=async()=>{await api('POST','/api/logout');authView()};
-  $('#cp').onclick=e=>{navigator.clipboard.writeText(me.mcpUrl);e.target.textContent='Copied'};
-  document.querySelectorAll('.proj').forEach(b=>b.onclick=()=>{cur=+b.dataset.id;loadProjects(true)});
-  $('#ap').onclick=async()=>{try{const x=await api('POST','/api/projects',{name:$('#pn').value,client_name:$('#cn').value});cur=x.id;loadProjects(true)}catch(e){$('#pe').textContent=e.message}};
-  if(!p)return;
-  $('#cl').onclick=e=>{navigator.clipboard.writeText(link);e.target.textContent='Copied'};
-  $('#dp').onclick=async()=>{if(confirm('Delete this project and all its updates?')){await api('DELETE','/api/projects/'+p.id);loadProjects()}};
-  $('#nu').onclick=async()=>{await api('POST',`/api/projects/${p.id}/updates`,{title:'New update',body:''});loadProjects(true)};
-  document.querySelectorAll('li[data-id]').forEach(li=>{
-    const id=li.dataset.id,val=s=>({title:li.querySelector('.t').value,body:li.querySelector('.b').value,...s});
-const save=async s=>{try{await api('PATCH','/api/updates/'+id,val(s));await loadProjects(true);toast('Saved')}catch(e){if(e.status===401){toast('You are logged out. Log in again.',true);authView()}else toast(e.message,true)}};    
-    li.querySelector('.pub').onclick=()=>save({status:'published'});
-    li.querySelector('.unp')?.addEventListener('click',()=>save({status:'draft'}));
-    li.querySelector('.sv')?.addEventListener('click',()=>save({}));
-    li.querySelector('.del').onclick=async()=>{if(confirm('Delete this update?')){await api('DELETE','/api/updates/'+id);loadProjects(true)}};
-  });
+async function boot(){try{me=await api('GET','/api/me')}catch{return authView()}await sync(true)}
+
+function authView(){
+  me=null;sig='';editing=false;
+  const su=mode==='signup';
+  root.innerHTML=`<div class="auth"><section class="auth-intro"><div class="brand">Client Updates</div>
+  <h1>One page where your client sees your progress</h1>
+  <p class="lead">Tell Claude what you finished. It arrives here as a draft, you check it, and your client reads it on their own page.</p>
+  <ol class="steps"><li><div><b>Create your account</b><span>Use the form on this page. You only do this once.</span></div></li>
+  <li><div><b>Connect Claude</b><span>After you log in, copy your private MCP link into Claude. The dashboard shows you how.</span></div></li>
+  <li><div><b>Ask Claude for an update</b><span>Review it on your dashboard, then publish it for your client.</span></div></li></ol></section>
+  <section class="card auth-card"><div class="tabs" role="tablist"><button class="tab ${su?'on':''}" data-m="signup" role="tab">Create account</button><button class="tab ${su?'':'on'}" data-m="login" role="tab">Log in</button></div>
+  <div class="notice"><b>${su?'First time here? Create an account first.':'Already created your account? Log in below.'}</b><br>You can use these details for a demo account:
+  <dl><dt>Email</dt><dd><code>demo@example.com</code></dd><dt>Password</dt><dd><code>demo123</code></dd></dl>
+  <button class="btn btn-small" id="fill" type="button">Fill in demo details</button></div>
+  <label for="em">Email</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com">
+  <label for="pw">Password</label><input id="pw" type="password" autocomplete="${su?'new-password':'current-password'}" placeholder="At least 6 characters">
+  <button class="btn btn-primary wide" id="go">${su?'Create account':'Log in'}</button></section></div>`;
+  $$('.tab').forEach(b=>b.onclick=()=>{mode=b.dataset.m;authView()});
+  $('#fill').onclick=()=>{$('#em').value='demo@example.com';$('#pw').value='demo123';toast('Demo details filled in. Now click '+(su?'Create account':'Log in'))};
+  const go=()=>run($('#go'),async()=>{await api('POST','/api/'+mode,{email:$('#em').value,password:$('#pw').value});store.set('cu_seen','1');await boot()},su?'Account created. Welcome!':'Logged in');
+  $('#go').onclick=go;$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
 }
+
+function render(){
+  const p=data?.project,link=p?`${location.origin}/p/${p.slug}`:'',ups=data?.updates||[];
+  const open=guideOpen===null?!projects.length:guideOpen;
+  const np=ups.filter(u=>u.status==='published').length;
+  const card=u=>`<li class="${u.status}${flashIds.includes(u.id)?' flash':''}" data-id="${u.id}"><article class="card upd">
+  <div class="uhd"><span class="badge ${u.status}">${u.status==='draft'?'Draft':'Published'}</span><time class="muted small">${fmt(u.published_at||u.created_at)}</time></div>
+  <input class="t" value="${esc(u.title)}" maxlength="200" aria-label="Update title"><textarea class="b" aria-label="Update text">${esc(u.body)}</textarea>
+  <div class="row"><button class="btn btn-primary pub">${u.status==='draft'?'Publish':'Save changes'}</button>${u.status==='published'?'<button class="btn unp">Unpublish</button>':'<button class="btn sv">Save draft</button>'}<button class="btn btn-danger del">Delete</button></div>
+  ${u.comments.length?`<div class="comments"><b>Client comments</b>${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="muted small">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}</div>`:''}</article></li>`;
+  root.innerHTML=`<div class="app"><aside class="side"><div class="brand">Client Updates</div>
+  <nav aria-label="Projects"><div class="side-h">Your projects</div>${projects.map(x=>`<button class="proj ${x.id===cur?'on':''}" data-id="${x.id}"><span>${esc(x.name)}</span><small>${x.updates} update${x.updates==1?'':'s'}, ${x.comments} comment${x.comments==1?'':'s'}</small></button>`).join('')||'<p class="muted small">No projects yet. Add one below, or ask Claude to add an update.</p>'}</nav>
+  <div class="newp"><div class="side-h">Add a project</div><input id="pn" placeholder="Project name" maxlength="120" aria-label="Project name"><input id="cn" placeholder="Client name (optional)" maxlength="120" aria-label="Client name"><button class="btn wide" id="ap">Add project</button></div>
+  <div class="side-foot"><span class="live"><i></i>Updates automatically</span><span class="small muted">${esc(me.email)}</span><button class="btn btn-quiet btn-small" id="lo">Log out</button></div></aside>
+  <main class="main">
+  ${p?`<div class="head"><div><h2>${esc(p.name)}</h2><p class="muted">${p.client_name?'For '+esc(p.client_name):'Client page for this project'}</p></div>
+    <div class="row"><a class="btn" id="vc" href="${esc(link)}" target="_blank" rel="noopener">View client page</a><button class="btn btn-danger" id="dp">Delete project</button></div></div>
+    <div class="card"><div class="side-h">Link for your client</div><div class="linkbar"><code>${esc(link)}</code><button class="btn btn-small" id="cl">Copy link</button></div>
+    <p class="muted small" style="margin:0">Send this to your client. They only see updates you have published.</p></div>`
+  :`<div class="head"><div><h2>Welcome</h2><p class="muted">Create a project in the sidebar, or ask Claude to add an update and it will create one for you.</p></div></div>`}
+  <details class="guide card" ${open?'open':''}><summary>How to connect Claude to this app</summary>
+  <ol class="steps"><li><div><b>Copy your MCP link</b><span>This link is private to your account. Do not share it.</span><div class="linkbar"><code>${esc(me.mcpUrl)}</code><button class="btn btn-small" id="cp">Copy link</button></div></div></li>
+  <li><div><b>Add it in Claude</b><span>Open Settings, then Connectors, then Add custom connector. Name it Client Updates, paste the link, choose No sign-in, and click Add.</span></div></li>
+  <li><div><b>Turn it on in a chat</b><span>Start a new chat and make sure Client Updates is switched on for it.</span></div></li>
+  <li><div><b>Ask for an update</b><span>For example: “I finished the login page and started payments. Add an update for the Raj website project.”</span></div></li></ol>
+  <p class="note">New updates from Claude arrive here as drafts. Review them, edit if you like, then click Publish so your client can see them.</p></details>
+  ${p?`<div class="uhead"><div><h3>Updates</h3><span class="muted small">${np} published, ${ups.length-np} draft${ups.length-np==1?'':'s'}</span></div><button class="btn btn-primary" id="nu">Write an update</button></div>
+  <ul class="timeline">${ups.map(card).join('')||'<li class="none"><div class="card empty">No updates yet. Ask Claude to add one, or click “Write an update”.</div></li>'}</ul>`:''}
+  </main></div>`;
+
+  $('#lo').onclick=e=>run(e.currentTarget,async()=>{await api('POST','/api/logout');authView()},'Logged out');
+  $('#cp').onclick=()=>copy(me.mcpUrl,'MCP link copied');
+  $('.guide').addEventListener('toggle',e=>guideOpen=e.currentTarget.open);
+  $('#ap').onclick=e=>run(e.currentTarget,async()=>{const x=await api('POST','/api/projects',{name:$('#pn').value,client_name:$('#cn').value});cur=x.id;await sync(true)},'Project created');
+  $('#pn').addEventListener('keydown',e=>{if(e.key==='Enter')$('#ap').click()});
+  $$('.proj').forEach(b=>b.onclick=()=>{cur=+b.dataset.id;sync(true).catch(e=>toast(e.message,true))});
+  if(p){
+    $('#cl').onclick=()=>copy(link,'Client link copied');
+    $('#vc').onclick=()=>toast('Opened the client page in a new tab');
+    $('#dp').onclick=e=>{if(confirm('Delete this project and all its updates?'))run(e.currentTarget,async()=>{await api('DELETE','/api/projects/'+p.id);await sync(true)},'Project deleted')};
+    $('#nu').onclick=e=>run(e.currentTarget,async()=>{const u=await api('POST',`/api/projects/${p.id}/updates`,{title:'New update',body:''});focusId=u.id;await sync(true)},'Draft created. Write it below');
+    $$('li[data-id]').forEach(li=>{
+      const id=li.dataset.id,val=s=>({title:li.querySelector('.t').value,body:li.querySelector('.b').value,...s});
+      const patch=async s=>{await api('PATCH','/api/updates/'+id,val(s));await sync(true)};
+      li.querySelector('.pub').onclick=e=>run(e.currentTarget,()=>patch({status:'published'}),li.classList.contains('draft')?'Published. Your client can see it now':'Changes saved');
+      li.querySelector('.unp')?.addEventListener('click',e=>run(e.currentTarget,()=>patch({status:'draft'}),'Moved back to drafts'));
+      li.querySelector('.sv')?.addEventListener('click',e=>run(e.currentTarget,()=>patch({}),'Draft saved'));
+      li.querySelector('.del').onclick=e=>{if(confirm('Delete this update?'))run(e.currentTarget,async()=>{await api('DELETE','/api/updates/'+id);await sync(true)},'Update deleted')};
+    });
+    if(focusId){const li=$(`li[data-id="${focusId}"]`);if(li){li.scrollIntoView({behavior:'smooth',block:'center'});const t=li.querySelector('.t');t.focus();t.select()}focusId=null}
+  }
+}
+
+// Auto refresh: every few seconds, and when you return to the tab. Skipped while you are typing.
+const tick=()=>{if(me&&!document.hidden&&!editing&&!busy)sync(false,true).catch(e=>{if(e.status===401)authView()})};
+setInterval(tick,4000);document.addEventListener('visibilitychange',tick);
 boot();
 </script></body></html>
