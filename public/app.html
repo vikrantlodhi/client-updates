@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Client Updates – Dashboard</title><link rel="stylesheet" href="/style.css">
+<style>
+.wrap{max-width:1000px;margin:0 auto;padding:1.5rem 1.2rem 4rem}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+.auth{max-width:380px;margin:12vh auto}.auth h1{font-size:2rem;margin-bottom:.4rem}
+.layout{display:grid;grid-template-columns:260px 1fr;gap:1.5rem}
+@media(max-width:760px){.layout{grid-template-columns:1fr}}
+.proj{display:block;width:100%;text-align:left;margin-bottom:.4rem}.proj.sel{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.proj small{display:block;color:var(--muted)}
+code{background:var(--bg);border:1px solid var(--line);padding:.15rem .4rem;border-radius:4px;word-break:break-all;font-size:.85rem}
+details{margin-bottom:1.2rem}summary{cursor:pointer;font-weight:600}
+.edit input{font-weight:600;margin-bottom:.5rem}
+</style></head><body><div class="wrap" id="root"></div>
+<script>
+const $=s=>document.querySelector(s),root=$('#root');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'';
+const api=async(m,u,b)=>{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Something went wrong.'),{status:r.status});return d};
+let me,projects=[],cur=null,data=null,mode='login';
+
+function authView(){
+  root.innerHTML=`<div class="auth"><h1>Client Updates</h1><p class="muted">Tell Claude what you finished. Your client sees it on one page.</p>
+  <label>Email</label><input id="em" type="email" autocomplete="email"><label>Password</label><input id="pw" type="password" autocomplete="${mode==='login'?'current-password':'new-password'}">
+  <p class="err" id="er"></p><div class="row"><button class="primary" id="go">${mode==='login'?'Log in':'Create account'}</button>
+  <button class="link" id="sw">${mode==='login'?'Need an account? Sign up':'Have an account? Log in'}</button></div></div>`;
+  $('#sw').onclick=()=>{mode=mode==='login'?'signup':'login';authView()};
+  const go=async()=>{try{await api('POST','/api/'+mode,{email:$('#em').value,password:$('#pw').value});boot()}catch(e){$('#er').textContent=e.message}};
+  $('#go').onclick=go;$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+}
+async function boot(){
+  try{me=await api('GET','/api/me')}catch{return authView()}
+  await loadProjects();
+}
+async function loadProjects(keep){
+  projects=await api('GET','/api/projects');
+  if(!keep||!projects.find(p=>p.id===cur))cur=projects[0]?.id||null;
+  data=cur?await api('GET',`/api/projects/${cur}/updates`):null;
+  render();
+}
+function render(){
+  const p=data?.project,link=p?`${location.origin}/p/${p.slug}`:'';
+  root.innerHTML=`<div class="top"><h1 style="font-size:1.6rem">Client Updates</h1><div class="row"><span class="muted">${esc(me.email)}</span><button id="lo">Log out</button></div></div>
+  <details ${projects.length?'':'open'}><summary>Connect Claude</summary><div class="card" style="margin-top:.6rem">
+  <p style="margin-top:0">In Claude, open <b>Settings → Connectors → Add custom connector</b> and paste this private URL:</p>
+  <p><code id="mcp">${esc(me.mcpUrl)}</code> <button id="cp">Copy</button></p>
+  <p class="muted" style="margin-bottom:0">Then ask Claude: “I finished the login page and started payments. Add an update for the Raj website project.”</p></div></details>
+  <div class="layout"><aside><div class="row" style="margin-bottom:.6rem"><h3 style="flex:1">Projects</h3></div>
+  ${projects.map(x=>`<button class="proj ${x.id===cur?'sel':''}" data-id="${x.id}">${esc(x.name)}<small>${x.updates} updates · ${x.comments} comments</small></button>`).join('')||'<p class="muted">No projects yet. Add one here, or ask Claude to add an update.</p>'}
+  <div class="card" style="margin-top:.8rem"><input id="pn" placeholder="Project name" maxlength="120" aria-label="Project name"><input id="cn" placeholder="Client name (optional)" maxlength="120" style="margin-top:.4rem" aria-label="Client name"><button id="ap" style="margin-top:.5rem">Add project</button><p class="err" id="pe"></p></div></aside>
+  <section>${p?`<div class="row" style="justify-content:space-between;margin-bottom:.4rem"><h2>${esc(p.name)}</h2><button class="danger" id="dp">Delete project</button></div>
+  <p>Client link: <code>${esc(link)}</code> <button id="cl">Copy</button> <a href="${esc(link)}" target="_blank" rel="noopener">Open</a></p>
+  <button id="nu" style="margin:.6rem 0 1.4rem">Write an update</button>
+  <ul class="timeline">${data.updates.map(u=>`<li class="${u.status}" data-id="${u.id}"><div class="card edit">
+  <div class="row" style="justify-content:space-between"><span class="date">${fmt(u.published_at||u.created_at)} <span class="badge ${u.status}">${u.status==='draft'?'Draft':'Published'}</span></span></div>
+  <input class="t" value="${esc(u.title)}" aria-label="Title"><textarea class="b" aria-label="Update text">${esc(u.body)}</textarea>
+  <div class="row"><button class="primary pub">${u.status==='draft'?'Publish':'Save changes'}</button>${u.status==='published'?'<button class="unp">Unpublish</button>':'<button class="sv">Save draft</button>'}<button class="danger del">Delete</button></div>
+  ${u.comments.length?`<div class="comments"><b>Client comments</b>${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="date">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}</div>`:''}
+  </div></li>`).join('')||'<li><div class="card muted">No updates yet. Ask Claude to add one, or click “Write an update”.</div></li>'}</ul>`:'<div class="card muted">Create a project, or ask Claude to add an update. It will create the project for you.</div>'}</section></div>`;
+  $('#lo').onclick=async()=>{await api('POST','/api/logout');authView()};
+  $('#cp').onclick=e=>{navigator.clipboard.writeText(me.mcpUrl);e.target.textContent='Copied'};
+  document.querySelectorAll('.proj').forEach(b=>b.onclick=()=>{cur=+b.dataset.id;loadProjects(true)});
+  $('#ap').onclick=async()=>{try{const x=await api('POST','/api/projects',{name:$('#pn').value,client_name:$('#cn').value});cur=x.id;loadProjects(true)}catch(e){$('#pe').textContent=e.message}};
+  if(!p)return;
+  $('#cl').onclick=e=>{navigator.clipboard.writeText(link);e.target.textContent='Copied'};
+  $('#dp').onclick=async()=>{if(confirm('Delete this project and all its updates?')){await api('DELETE','/api/projects/'+p.id);loadProjects()}};
+  $('#nu').onclick=async()=>{await api('POST',`/api/projects/${p.id}/updates`,{title:'New update',body:''});loadProjects(true)};
+  document.querySelectorAll('li[data-id]').forEach(li=>{
+    const id=li.dataset.id,val=s=>({title:li.querySelector('.t').value,body:li.querySelector('.b').value,...s});
+    const save=async s=>{await api('PATCH','/api/updates/'+id,val(s));loadProjects(true)};
+    li.querySelector('.pub').onclick=()=>save({status:'published'});
+    li.querySelector('.unp')?.addEventListener('click',()=>save({status:'draft'}));
+    li.querySelector('.sv')?.addEventListener('click',()=>save({}));
+    li.querySelector('.del').onclick=async()=>{if(confirm('Delete this update?')){await api('DELETE','/api/updates/'+id);loadProjects(true)}};
+  });
+}
+boot();
+</script></body></html>

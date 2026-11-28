@@ -1,0 +1,31 @@
+:root{--bg:#f4f5f7;--surface:#fff;--ink:#1a1f2b;--muted:#667085;--line:#dfe3ea;--accent:#1f6f50;--accent-ink:#fff;--draft:#b7791f;--danger:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--surface:#1a1e26;--ink:#eceff4;--muted:#98a2b3;--line:#2b313c;--accent:#4cbf8f;--accent-ink:#0c1a14;--draft:#e0a64a;--danger:#f97066}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:600;line-height:1.2;margin:0}
+a{color:var(--accent)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--surface);padding:.5rem .9rem;border-radius:6px}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.link{border:0;background:none;padding:0;color:var(--muted);text-decoration:underline}
+button.danger{color:var(--danger)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,textarea{width:100%;padding:.55rem .7rem;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+textarea{min-height:140px;resize:vertical;line-height:1.55}
+label{display:block;font-size:.9rem;color:var(--muted);margin:.8rem 0 .25rem}
+.muted{color:var(--muted)}.err{color:var(--danger);min-height:1.4em;margin:.6rem 0 0}
+.badge{font-size:.8rem;padding:.1rem .5rem;border-radius:99px;border:1px solid currentColor}
+.badge.draft{color:var(--draft)}.badge.published{color:var(--accent)}
+/* timeline */
+.timeline{list-style:none;margin:0;padding:0 0 0 1.6rem;border-left:2px solid var(--line)}
+.timeline>li{position:relative;margin:0 0 1.6rem}
+.timeline>li::before{content:"";position:absolute;left:calc(-1.6rem - 7px);top:.45rem;width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}
+.timeline>li.draft::before{background:var(--bg);border-color:var(--draft)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:1.1rem 1.2rem}
+.date{font-size:.85rem;color:var(--muted)}
+.body{white-space:pre-wrap}
+.comments{margin-top:.9rem;border-top:1px solid var(--line);padding-top:.7rem}
+.comment{margin:.5rem 0;font-size:.95rem}.comment b{font-weight:600}
+.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+@media (prefers-reduced-motion:no-preference){.flash{animation:flash 1s}@keyframes flash{from{background:color-mix(in srgb,var(--accent) 25%,transparent)}}}

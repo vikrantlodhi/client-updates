@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project updates</title><link rel="stylesheet" href="/style.css">
+<style>main{max-width:680px;margin:0 auto;padding:2.5rem 1.2rem 4rem}header{margin-bottom:2.2rem}header h1{font-size:2rem}
+.cform{display:grid;gap:.5rem;margin-top:.8rem}.cform textarea{min-height:70px}</style></head><body>
+<main><header><h1 id="name">Loading…</h1><p class="muted" id="sub"></p></header><ul class="timeline" id="list"></ul>
+<p class="muted" style="font-size:.85rem;margin-top:3rem">Updates are shared by your freelancer. Comments go straight to them.</p></main>
+<script>
+const slug=location.pathname.split('/').pop();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):'';
+const open=new Set();
+async function load(){
+  const r=await fetch('/api/public/'+slug); const d=await r.json();
+  if(!r.ok){name.textContent='Page not found';sub.textContent='Check the link you were sent.';return}
+  document.title=d.name+' – updates';name.textContent=d.name;
+  sub.textContent=d.client_name?'Prepared for '+d.client_name:'';
+  list.innerHTML=d.updates.length?d.updates.map(u=>`<li><div class="card"><div class="date">${fmt(u.published_at||u.created_at)}</div>
+  <h2 style="font-size:1.25rem;margin:.2rem 0 .5rem">${esc(u.title)}</h2><div class="body">${esc(u.body)}</div>
+  <div class="comments">${u.comments.map(c=>`<div class="comment"><b>${esc(c.author)}</b> <span class="date">${fmt(c.created_at)}</span><br>${esc(c.body)}</div>`).join('')}
+  <div class="cform" data-id="${u.id}"><input placeholder="Your name" maxlength="60" value="${esc(localStorage.getItem('cname')||'')}" aria-label="Your name">
+  <textarea placeholder="Leave a comment or question" maxlength="1000" aria-label="Comment"></textarea>
+  <div class="row"><button class="primary" onclick="send(this)">Send comment</button><span class="err"></span></div></div></div></div></li>`).join(''):'<li><div class="card muted">No updates yet. Check back soon.</div></li>';
+}
+async function send(btn){
+  const f=btn.closest('.cform'),[n,t]=[f.querySelector('input'),f.querySelector('textarea')],e=f.querySelector('.err');
+  const r=await fetch(`/api/public/${slug}/updates/${f.dataset.id}/comments`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({author:n.value,body:t.value})});
+  const d=await r.json(); if(!r.ok){e.textContent=d.error;return}
+  localStorage.setItem('cname',n.value); load();
+}
+load();
+</script></body></html>
