@@ -11,12 +11,14 @@
 code{background:var(--bg);border:1px solid var(--line);padding:.15rem .4rem;border-radius:4px;word-break:break-all;font-size:.85rem}
 details{margin-bottom:1.2rem}summary{cursor:pointer;font-weight:600}
 .edit input{font-weight:600;margin-bottom:.5rem}
+.toast{position:fixed;bottom:1.2rem;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--accent-ink);padding:.6rem 1rem;border-radius:6px;z-index:10}.toast.bad{background:var(--danger);color:#fff}
 </style></head><body><div class="wrap" id="root"></div>
 <script>
 const $=s=>document.querySelector(s),root=$('#root');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=d=>d?new Date(d.replace(' ','T')+'Z').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'';
 const api=async(m,u,b)=>{const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Something went wrong.'),{status:r.status});return d};
+function toast(msg,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.setAttribute('role','status');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),2500)}
 let me,projects=[],cur=null,data=null,mode='login';
 
 function authView(){
@@ -67,7 +69,7 @@ function render(){
   $('#nu').onclick=async()=>{await api('POST',`/api/projects/${p.id}/updates`,{title:'New update',body:''});loadProjects(true)};
   document.querySelectorAll('li[data-id]').forEach(li=>{
     const id=li.dataset.id,val=s=>({title:li.querySelector('.t').value,body:li.querySelector('.b').value,...s});
-    const save=async s=>{await api('PATCH','/api/updates/'+id,val(s));loadProjects(true)};
+const save=async s=>{try{await api('PATCH','/api/updates/'+id,val(s));await loadProjects(true);toast('Saved')}catch(e){if(e.status===401){toast('You are logged out. Log in again.',true);authView()}else toast(e.message,true)}};    
     li.querySelector('.pub').onclick=()=>save({status:'published'});
     li.querySelector('.unp')?.addEventListener('click',()=>save({status:'draft'}));
     li.querySelector('.sv')?.addEventListener('click',()=>save({}));
